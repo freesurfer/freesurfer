@@ -79,6 +79,7 @@ void FillInBufferFromTensor(float *buffer, torch::Tensor &t_in, int n, int mat_s
   }
 }
 
+/*
 void TorchScriptModule::Run(QVector<float*> in_ptr, float *output, int mat_size, bool b3D)
 {
   try {
@@ -103,4 +104,71 @@ void TorchScriptModule::Run(QVector<float*> in_ptr, float *output, int mat_size,
   }
   emit Finished();
 }
+*/
 
+torch::Tensor ToIndexTensorFromBuffer(float *buffer, int mat_size, bool b3D)
+{
+  std::vector<int64_t> idx;
+  int nsize = mat_size * mat_size * (b3D?mat_size:1);
+  for (int i = 0; i < nsize; i++)
+  {
+    if (buffer[i] == 1)
+      idx.push_back(i);
+  }
+  return torch::tensor(idx, torch::kLong);
+}
+
+void TorchScriptModule::Run(QVector<float*> in_ptr, float *output, int mat_size, bool b3D)
+{
+  try {
+    std::vector<torch::jit::IValue> inputs;
+    torch::Tensor t;
+    if (b3D)
+    {
+      t = torch::zeros({1, 1, mat_size, mat_size, mat_size});
+      FillInTensorFromBuffer(t, 0, in_ptr[0], mat_size, b3D);
+      inputs.push_back(t);
+
+      torch::Tensor pos_idx = ToIndexTensorFromBuffer(in_ptr[2], mat_size, b3D);
+      inputs.push_back(pos_idx);
+      torch::Tensor neg_idx = ToIndexTensorFromBuffer(in_ptr[3], mat_size, b3D);
+      inputs.push_back(neg_idx);
+      // Execute the model and turn its output into a tensor.
+      torch::Tensor logits = ((torch::jit::script::Module*)m_module)->forward(inputs).toTensor();
+      torch::Tensor t_out = logits.argmax(1, true).to(torch::kFloat32).contiguous();
+      FillInBufferFromTensor(output, t_out, 0, mat_size, b3D);
+    }
+    else
+    {
+      t = torch::zeros({1, in_ptr.size(), mat_size, mat_size});
+      for (int i = 0; i < in_ptr.size(); i++)
+      {
+        if (in_ptr[i])
+          FillInTensorFromBuffer(t, i, in_ptr[i], mat_size, b3D);
+      }
+      inputs.push_back(t);
+      // Execute the model and turn its output into a tensor.
+      torch::Tensor t_out = ((torch::jit::script::Module*)m_module)->forward(inputs).toTensor();
+      FillInBufferFromTensor(output, t_out, 0, mat_size, b3D);
+    }
+  }
+  catch (const c10::Error& e) {
+    qDebug() << e.msg().c_str();
+  }
+  emit Finished();
+}
+
+// guess the dimension of the module
+//    3 => 3D
+//    2 => 2D
+//    0 => unknown
+int TorchScriptModule::GetDimensions()
+{
+  bool has2d = false;
+  for (const auto& p : ((torch::jit::script::Module*)m_module)->named_parameters(true))
+  {
+    if (p.value.dim() == 5) return 3;
+    if (p.value.dim() == 4) has2d = true;
+  }
+  return has2d ? 2 : 0;
+}

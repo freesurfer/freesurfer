@@ -25,12 +25,15 @@ public:
     return m_strModelFilename;
   }
 
+  int GetModelDimensions();
+
 signals:
   void InitializationTriggered(const QString& fn);
   void ComputeTriggered();
   void ApplyTriggered();
   void ComputeFinished(double elapsed_time);
   void ApplyFinished();
+  void ModelLoaded();
 
 public slots:
   void Compute(LayerMRI *mri_ref, LayerMRI* seg, LayerMRI* seeds, int nPlane, int nSlice, double fill_val, bool include_existing, LayerMRI* mri_edit);

@@ -71,6 +71,8 @@ protected slots:
   void OnComboSPMatrixSize(int nSel);
   void OnComboSPDimension(int nSel);
 
+  void OnModelLoaded();
+
 protected:
   virtual void showEvent(QShowEvent *);
 

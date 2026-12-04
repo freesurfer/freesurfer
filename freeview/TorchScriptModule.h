@@ -12,6 +12,8 @@ public:
   void Load(const QString& fn);
   void Run(QVector<float*> in_ptr, float* output, int mat_size, bool b3D);
 
+  int GetDimensions();
+
 signals:
   void Finished();
 

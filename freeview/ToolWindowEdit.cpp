@@ -207,6 +207,7 @@ ToolWindowEdit::ToolWindowEdit(QWidget *parent) :
   m_threadScribble.start();
   connect(m_scribble, SIGNAL(ApplyFinished()), SLOT(OnButtonGeoSegClearFilling()), Qt::UniqueConnection);
   connect(m_scribble, SIGNAL(ComputeFinished(double)), SLOT(OnSegFinished(double)), Qt::UniqueConnection);
+  connect(m_scribble, SIGNAL(ModelLoaded()), SLOT(OnModelLoaded()), Qt::QueuedConnection);
 
   ui->comboBoxSPModel->blockSignals(true);
   QDir dir(QProcessEnvironment::systemEnvironment().value( "FREESURFER_HOME" ) + "/pytorch_models");
@@ -712,7 +713,7 @@ void ToolWindowEdit::OnButtonGeoSegGo()
 #ifdef SCRIBBLE_PROMPT
         if (m_scribble->GetModelFilename().isEmpty())
         {
-          QMessageBox::warning(this, "No Model", "No SP model was selected.");
+          QMessageBox::warning(this, "No Model", "No SP model was selected or model is still loading.");
           return;
         }
 #endif
@@ -912,5 +913,16 @@ void ToolWindowEdit::OnComboSPMatrixSize(int nSel)
 {
 #ifdef SCRIBBLE_PROMPT
   m_scribble->SetMatrixSize(nSel == 0?64:128);
+#endif
+}
+
+void ToolWindowEdit::OnModelLoaded()
+{
+#ifdef SCRIBBLE_PROMPT
+  int nDims = m_scribble->GetModelDimensions();
+  if (nDims == 2)
+    ui->comboBoxSPDimension->setCurrentIndex(0);
+  else if (nDims == 3)
+    ui->comboBoxSPDimension->setCurrentIndex(1);
 #endif
 }
