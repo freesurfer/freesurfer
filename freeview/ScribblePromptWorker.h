@@ -2,6 +2,8 @@
 #define SCRIBBLEPROMPTWORKER_H
 
 #include <QObject>
+#include <QStringList>
+#include <QMutex>
 #include "vtkSmartPointer.h"
 
 class TorchScriptModule;
@@ -27,6 +29,16 @@ public:
 
   int GetModelDimensions();
 
+  // Torch inference device ("cpu", "mps", "cuda"; SetDevice also takes "auto").
+  // SetDevice is queued to the worker thread (safe to call from the GUI while a
+  // segmentation runs); the result is reported by DeviceChanged().
+  static QStringList GetAvailableDevices();
+  void SetDevice(const QString& dev)
+  {
+    emit DeviceChangeTriggered(dev);
+  }
+  QString GetDevice();
+
 signals:
   void InitializationTriggered(const QString& fn);
   void ComputeTriggered();
@@ -34,6 +46,10 @@ signals:
   void ComputeFinished(double elapsed_time);
   void ApplyFinished();
   void ModelLoaded();
+  void DeviceChangeTriggered(const QString& dev);
+  // device actually in use: after SetDevice(), after loading a model, and after an automatic
+  // fallback to the cpu; ok is false if the requested device could not be used
+  void DeviceChanged(const QString& dev, bool ok);
 
 public slots:
   void Compute(LayerMRI *mri_ref, LayerMRI* seg, LayerMRI* seeds, int nPlane, int nSlice, double fill_val, bool include_existing, LayerMRI* mri_edit);
@@ -55,6 +71,7 @@ public slots:
 
 private slots:
   void DoInitialization(const QString& fn);
+  void DoSetDevice(const QString& dev);
   void DoCompute();
   void DoApply();
 
@@ -76,6 +93,8 @@ private:
   TorchScriptModule* m_module;
   bool    m_b3D;
   int     m_nMatSize;
+  QString m_strDevice;    // copy of m_module's device, readable from the GUI thread
+  QMutex  m_mutexDevice;
 };
 
 #endif // SCRIBBLEPROMPTWORKER_H

@@ -245,6 +245,16 @@ if(BUILD_GUIS AND VTK_FOUND AND TARGET vtkutils AND ITK_FOUND)
      message(STATUS "For HOST_OS=${HOST_OS} Build of freeview with ScribblePrompt enabled")
      set(SOURCES ${SOURCES} TorchScriptModule.cpp ScribblePromptWorker.cpp)
      set(CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_RPATH}:/space/freesurfer/packages/libtorch/2.3.0.dev20240124+cpu/lib")
+  elseif(BUILD_SCRIBBLE AND APPLE)
+     ## macOS: libtorch from TORCH_DIR (e.g. the torch wheel's include/lib/share, which has MPS support)
+     if(NOT TORCH_DIR)
+        set(TORCH_DIR "${FS_PACKAGES_DIR}/libtorch/2.6.0" CACHE PATH "libtorch root (include, lib)")
+     endif()
+     if(NOT EXISTS "${TORCH_DIR}/include/torch/script.h")
+        message(FATAL_ERROR "BUILD_SCRIBBLE: libtorch not found under TORCH_DIR=${TORCH_DIR}")
+     endif()
+     message(STATUS "For HOST_OS=${HOST_OS} Build of freeview with ScribblePrompt enabled, TORCH_DIR=${TORCH_DIR}")
+     set(SOURCES ${SOURCES} TorchScriptModule.cpp ScribblePromptWorker.cpp)
   else()
      set(BUILD_SCRIBBLE OFF)
      message(STATUS "For HOST_OS=${HOST_OS} Build of freeview with ScribblePrompt disabled")
@@ -423,10 +433,31 @@ if(BUILD_GUIS AND VTK_FOUND AND TARGET vtkutils AND ITK_FOUND)
      set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DSCRIBBLE_PROMPT")
      set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DSCRIBBLE_PROMPT")
      if(APPLE)
-        message(FATAL_ERROR "Disabled on MacOS; 3rd party homebrew install may not match torch distribution.")
-        # include_directories(/usr/local/lib/python3.10/site-packages/torch/include)
-        # link_directories(/usr/local/lib/python3.10/site-packages/torch/lib)
-        # set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L/usr/local/lib/python3.10/site-packages/torch/lib -ltorch -lc10 -ltorch_cpu")
+        ## libtorch requires C++17; link the dylibs directly and keep an rpath to TORCH_DIR/lib
+        target_compile_features(freeview PUBLIC cxx_std_17)
+        set_target_properties(freeview PROPERTIES CXX_STANDARD 17)
+        target_include_directories(freeview SYSTEM PRIVATE
+           ${TORCH_DIR}/include
+           ${TORCH_DIR}/include/torch/csrc/api/include)
+        target_link_libraries(freeview
+           ${TORCH_DIR}/lib/libtorch.dylib
+           ${TORCH_DIR}/lib/libtorch_cpu.dylib
+           ${TORCH_DIR}/lib/libc10.dylib)
+        set_target_properties(freeview PROPERTIES
+           BUILD_RPATH "${TORCH_DIR}/lib"
+           INSTALL_RPATH "${TORCH_DIR}/lib")
+        ## freeview links the static libomp.a (see top-level OpenMP setup) while libtorch loads its own
+        ## libomp.dylib. Do not export the static runtime's symbols from the executable, otherwise
+        ## libtorch's libomp binds to them and its worker threads crash in __kmp_suspend_*.
+        ## The __Z*kmp* entries cover libomp's C++ template instances (weak symbols, which dyld
+        ## coalesces across images in favour of the main executable).
+        file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/omp_unexported_symbols.txt
+           "___kmp*\n_kmp_*\n_omp_*\n_ompt_*\n___ompt*\n_kmpc_*\n___kmpc*\n__Z*kmp*\n__Z*omp_*\n____kmp*\n_llvm_omp_*\n")
+        target_link_options(freeview PRIVATE
+           "LINKER:-unexported_symbols_list,${CMAKE_CURRENT_BINARY_DIR}/omp_unexported_symbols.txt")
+        ## relink freeview whenever the symbol list changes
+        set_property(TARGET freeview APPEND PROPERTY LINK_DEPENDS
+           ${CMAKE_CURRENT_BINARY_DIR}/omp_unexported_symbols.txt)
      else()
         # Rocky8 Linux only from test above
         set(TORCH_DIR "/space/freesurfer/packages/libtorch/2.3.0.dev20240124+cpu")

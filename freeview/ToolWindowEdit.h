@@ -73,6 +73,9 @@ protected slots:
 
   void OnModelLoaded();
 
+  void SetSPDevice(const QString& str);
+  void OnScribbleDeviceChanged(const QString& dev, bool ok);
+
 protected:
   virtual void showEvent(QShowEvent *);
 

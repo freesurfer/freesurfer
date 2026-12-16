@@ -1,4 +1,5 @@
 #include "ScribblePromptWorker.h"
+#include <QMutexLocker>
 #include "TorchScriptModule.h"
 #include "LayerMRI.h"
 #include "vtkImageData.h"
@@ -7,6 +8,7 @@
 #include "vtkImageCast.h"
 #include "vtkImageInterpolator.h"
 #include "vtkImageResize.h"
+#include "FSVolume.h"
 #include <QElapsedTimer>
 #include <QDebug>
 #include <QProcessEnvironment>
@@ -19,6 +21,8 @@ ScribblePromptWorker::ScribblePromptWorker(QObject *parent)
   connect(this, SIGNAL(ComputeTriggered()), SLOT(DoCompute()));
   connect(this, SIGNAL(ApplyTriggered()), SLOT(DoApply()));
   connect(this, SIGNAL(InitializationTriggered(QString)), SLOT(DoInitialization(QString)));
+  connect(this, SIGNAL(DeviceChangeTriggered(QString)), SLOT(DoSetDevice(QString)));
+  m_strDevice = m_module->GetDevice();
   // QString fn = QProcessEnvironment::systemEnvironment().value( "FREESURFER_HOME" ) + "/pytorch_models/traced_ScribblePrompt_UNet_nf192_res128.pt";
   // if (QFile::exists(fn))
   //   Initialize(fn);
@@ -35,9 +39,37 @@ void ScribblePromptWorker::DoInitialization(const QString &fn)
 {
   m_module->Load(fn);
   m_strModelFilename = fn;
+  QString dev = m_module->GetDevice();
+  {
+    QMutexLocker lock(&m_mutexDevice);
+    m_strDevice = dev;
+  }
+  emit DeviceChanged(dev, true);
   emit ModelLoaded();
 }
-#include "FSVolume.h"
+
+void ScribblePromptWorker::DoSetDevice(const QString &dev)
+{
+  bool ok = m_module->SetDevice(dev);
+  QString cur = m_module->GetDevice();
+  {
+    QMutexLocker lock(&m_mutexDevice);
+    m_strDevice = cur;
+  }
+  emit DeviceChanged(cur, ok);
+}
+
+QStringList ScribblePromptWorker::GetAvailableDevices()
+{
+  return TorchScriptModule::GetAvailableDevices();
+}
+
+QString ScribblePromptWorker::GetDevice()
+{
+  QMutexLocker lock(&m_mutexDevice);
+  return m_strDevice;
+}
+
 void ScribblePromptWorker::Compute(LayerMRI *mri_ref, LayerMRI* seg, LayerMRI* seeds, int nPlane, int nSlice, double fill_val, bool include_existing, LayerMRI* mri_exit)
 {
   m_ref = mri_ref;
@@ -332,6 +364,15 @@ void ScribblePromptWorker::DoCompute()
 
   float* output = new float[m_nMatSize*m_nMatSize*nSizeZ];
   m_module->Run(inputs, output, m_nMatSize, m_b3D);
+  if (m_module->GetDevice() != GetDevice())   // Run() fell back to the cpu
+  {
+    QString cur = m_module->GetDevice();
+    {
+      QMutexLocker lock(&m_mutexDevice);
+      m_strDevice = cur;
+    }
+    emit DeviceChanged(cur, false);
+  }
   int nMagSize = m_nMatSize*nMag;
   int nMagSizeZ = (m_b3D?nMagSize:1);
   if (nMag > 1)

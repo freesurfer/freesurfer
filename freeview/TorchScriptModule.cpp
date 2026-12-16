@@ -2,13 +2,87 @@
 #undef slots
 #undef Byte
 #include "torch/script.h"
+#include "torch/cuda.h"
+#include "torch/mps.h"
 #define slots Q_SLOTS
 #include <QDebug>
+#include <QElapsedTimer>
+#include <QProcessEnvironment>
+
+// Inference device selection:
+//   SetDevice("cpu"|"mps"|"cuda"|"auto")  >  env FREEVIEW_TORCH_DEVICE  >  auto
+//   auto = mps (Apple GPU), then cuda, then cpu, whichever is available first.
+
+static bool IsDeviceAvailable(const QString& dev)
+{
+  if (dev == "cpu")  return true;
+  if (dev == "mps")  return torch::mps::is_available();
+  if (dev == "cuda") return torch::cuda::is_available();
+  return false;
+}
+
+static QString ResolveDevice(QString req)
+{
+  req = req.toLower();
+  if (req.isEmpty())
+    req = QProcessEnvironment::systemEnvironment().value("FREEVIEW_TORCH_DEVICE").toLower();
+  if (!req.isEmpty() && req != "auto")
+  {
+    if (IsDeviceAvailable(req))
+      return req;
+    qDebug() << "Torch device" << req << "not available, using auto selection";
+  }
+  if (IsDeviceAvailable("mps"))  return "mps";
+  if (IsDeviceAvailable("cuda")) return "cuda";
+  return "cpu";
+}
+
+static torch::Device ToTorchDevice(const QString& dev)
+{
+  return torch::Device(dev.toStdString());
+}
+
+QStringList TorchScriptModule::GetAvailableDevices()
+{
+  QStringList list;
+  const QStringList candidates = QStringList() << "cpu" << "mps" << "cuda";
+  for (const QString& dev : candidates)
+  {
+    if (IsDeviceAvailable(dev))
+      list << dev;
+  }
+  return list;
+}
 
 TorchScriptModule::TorchScriptModule(QObject *parent)
-    : QObject(parent)
+    : QObject(parent), m_bLoaded(false), m_strDevice("cpu")
 {
   m_module = new torch::jit::script::Module;
+}
+
+bool TorchScriptModule::SetDevice(const QString &dev_in)
+{
+  QString dev = dev_in.toLower();
+  if (dev != "auto" && !IsDeviceAvailable(dev))
+  {
+    qDebug() << "Torch device" << dev << "is not available";
+    return false;
+  }
+  m_strRequestedDevice = dev;
+  QString target = ResolveDevice(dev);
+  if (m_bLoaded && target != m_strDevice)
+  {
+    try {
+      ((torch::jit::script::Module*)m_module)->to(ToTorchDevice(target));
+    }
+    catch (const std::exception& e) {
+      qDebug() << "Could not move module to" << target << ":" << e.what();
+      return false;
+    }
+  }
+  m_strDevice = target;
+  qDebug() << "Torch device set to" << m_strDevice;
+  return true;
 }
 
 TorchScriptModule::~TorchScriptModule()
@@ -18,7 +92,18 @@ TorchScriptModule::~TorchScriptModule()
 
 void TorchScriptModule::Load(const QString &fn)
 {
-  *((torch::jit::script::Module*)m_module) = torch::jit::load(qPrintable(fn));
+  m_strDevice = ResolveDevice(m_strRequestedDevice);
+  try {
+    *((torch::jit::script::Module*)m_module) = torch::jit::load(qPrintable(fn), ToTorchDevice(m_strDevice));
+  }
+  catch (const c10::Error& e) {
+    qDebug() << "Could not load module on" << m_strDevice << "- falling back to cpu:" << e.msg().c_str();
+    m_strDevice = "cpu";
+    *((torch::jit::script::Module*)m_module) = torch::jit::load(qPrintable(fn), ToTorchDevice(m_strDevice));
+  }
+  ((torch::jit::script::Module*)m_module)->eval();
+  m_bLoaded = true;
+  qDebug() << "TorchScript module loaded on" << m_strDevice;
 }
 
 void FillInTensorFromBuffer(torch::Tensor &t, int n, float *buf_in, int mat_size, bool b3D)
@@ -118,24 +203,28 @@ torch::Tensor ToIndexTensorFromBuffer(float *buffer, int mat_size, bool b3D)
   return torch::tensor(idx, torch::kLong);
 }
 
-void TorchScriptModule::Run(QVector<float*> in_ptr, float *output, int mat_size, bool b3D)
+static void RunOnDevice(torch::jit::script::Module* module, const torch::Device& device,
+                        QVector<float*> in_ptr, float *output, int mat_size, bool b3D)
 {
-  try {
+  {
+    // tensors are filled on the cpu (accessor<>), moved to `device` for inference,
+    // and the result is moved back to the cpu before reading it out
+    torch::NoGradGuard no_grad;
     std::vector<torch::jit::IValue> inputs;
     torch::Tensor t;
     if (b3D)
     {
       t = torch::zeros({1, 1, mat_size, mat_size, mat_size});
       FillInTensorFromBuffer(t, 0, in_ptr[0], mat_size, b3D);
-      inputs.push_back(t);
+      inputs.push_back(t.to(device));
 
       torch::Tensor pos_idx = ToIndexTensorFromBuffer(in_ptr[2], mat_size, b3D);
-      inputs.push_back(pos_idx);
+      inputs.push_back(pos_idx.to(device));
       torch::Tensor neg_idx = ToIndexTensorFromBuffer(in_ptr[3], mat_size, b3D);
-      inputs.push_back(neg_idx);
+      inputs.push_back(neg_idx.to(device));
       // Execute the model and turn its output into a tensor.
-      torch::Tensor logits = ((torch::jit::script::Module*)m_module)->forward(inputs).toTensor();
-      torch::Tensor t_out = logits.argmax(1, true).to(torch::kFloat32).contiguous();
+      torch::Tensor logits = module->forward(inputs).toTensor();
+      torch::Tensor t_out = logits.argmax(1, true).to(torch::kFloat32).to(torch::kCPU).contiguous();
       FillInBufferFromTensor(output, t_out, 0, mat_size, b3D);
     }
     else
@@ -146,14 +235,41 @@ void TorchScriptModule::Run(QVector<float*> in_ptr, float *output, int mat_size,
         if (in_ptr[i])
           FillInTensorFromBuffer(t, i, in_ptr[i], mat_size, b3D);
       }
-      inputs.push_back(t);
+      inputs.push_back(t.to(device));
       // Execute the model and turn its output into a tensor.
-      torch::Tensor t_out = ((torch::jit::script::Module*)m_module)->forward(inputs).toTensor();
+      torch::Tensor t_out = module->forward(inputs).toTensor()
+                              .to(torch::kCPU).contiguous();
       FillInBufferFromTensor(output, t_out, 0, mat_size, b3D);
     }
   }
-  catch (const c10::Error& e) {
-    qDebug() << e.msg().c_str();
+}
+
+void TorchScriptModule::Run(QVector<float*> in_ptr, float *output, int mat_size, bool b3D)
+{
+  torch::jit::script::Module* module = (torch::jit::script::Module*)m_module;
+  QElapsedTimer timer;
+  timer.start();
+  try {
+    RunOnDevice(module, ToTorchDevice(m_strDevice), in_ptr, output, mat_size, b3D);
+    qDebug() << "TorchScript inference on" << m_strDevice << "took" << timer.elapsed() << "ms";
+  }
+  catch (const std::exception& e) {   // c10::Error and TorchScript interpreter errors (std::runtime_error)
+    qDebug() << "TorchScript inference on" << m_strDevice << "failed:" << e.what();
+    if (m_strDevice != "cpu")
+    {
+      // e.g. a model traced on cpu with hard-wired cpu tensors: move it to the cpu and retry once
+      qDebug() << "Retrying on cpu";
+      try {
+        m_strDevice = "cpu";
+        module->to(ToTorchDevice(m_strDevice));
+        timer.restart();
+        RunOnDevice(module, ToTorchDevice(m_strDevice), in_ptr, output, mat_size, b3D);
+        qDebug() << "TorchScript inference on cpu took" << timer.elapsed() << "ms";
+      }
+      catch (const std::exception& e2) {
+        qDebug() << "TorchScript inference on cpu failed:" << e2.what();
+      }
+    }
   }
   emit Finished();
 }

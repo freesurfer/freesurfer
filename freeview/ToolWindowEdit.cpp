@@ -185,7 +185,9 @@ ToolWindowEdit::ToolWindowEdit(QWidget *parent) :
                         << ui->comboBoxSPModel
                         << ui->checkBoxIncludeExisting
                         << ui->comboBoxSPDimension
-                        << ui->comboBoxSPMatrixSize;
+                        << ui->comboBoxSPMatrixSize
+                        << ui->labelSPDevice
+                        << ui->comboBoxSPDevice;
 
   QTimer* timer = new QTimer( this );
   connect( timer, SIGNAL(timeout()), this, SLOT(OnIdle()) );
@@ -226,6 +228,17 @@ ToolWindowEdit::ToolWindowEdit(QWidget *parent) :
   ui->comboBoxSPModel->addItem("Add...");
   ui->comboBoxSPModel->blockSignals(false);
   ui->comboBoxSPModel->setCurrentIndex(0);
+
+  ui->comboBoxSPDevice->addItem("Auto");
+  QStringList devs = ScribblePromptWorker::GetAvailableDevices();
+  foreach (QString dev, devs)
+    ui->comboBoxSPDevice->addItem(dev.toUpper());   // e.g. cpu, mps
+  connect(ui->comboBoxSPDevice, SIGNAL(currentTextChanged(QString)),
+          this, SLOT(SetSPDevice(QString)));
+
+      // keep the selector in sync with what is really used
+  connect(m_scribble, SIGNAL(DeviceChanged(QString,bool)),
+              this, SLOT(OnScribbleDeviceChanged(QString,bool)), Qt::QueuedConnection);
 #endif
   m_bToUpdateWidgets = true;
 }
@@ -925,4 +938,15 @@ void ToolWindowEdit::OnModelLoaded()
   else if (nDims == 3)
     ui->comboBoxSPDimension->setCurrentIndex(1);
 #endif
+}
+
+void ToolWindowEdit::SetSPDevice(const QString &str)
+{
+#ifdef SCRIBBLE_PROMPT
+  m_scribble->SetDevice(str.toLower());
+#endif
+}
+
+void ToolWindowEdit::OnScribbleDeviceChanged(const QString &dev, bool ok)
+{
 }
