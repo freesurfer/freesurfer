@@ -2,8 +2,6 @@
 #undef slots
 #undef Byte
 #include "torch/script.h"
-#include "torch/cuda.h"
-#include "torch/mps.h"
 #define slots Q_SLOTS
 #include <QDebug>
 #include <QElapsedTimer>
@@ -16,8 +14,10 @@
 static bool IsDeviceAvailable(const QString& dev)
 {
   if (dev == "cpu")  return true;
-  if (dev == "mps")  return torch::mps::is_available();
-  if (dev == "cuda") return torch::cuda::is_available();
+  // at::hasMPS()/at::hasCUDA() come with torch/script.h (ATen/Context.h) and work with any
+  // libtorch build: a cpu-only libtorch simply reports false. No CUDA headers are needed.
+  if (dev == "mps")  return at::hasMPS();
+  if (dev == "cuda") return at::hasCUDA();
   return false;
 }
 
