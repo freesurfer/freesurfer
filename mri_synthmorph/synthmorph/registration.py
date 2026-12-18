@@ -167,6 +167,10 @@ def register(arg):
         tf.config.threading.set_inter_op_parallelism_threads(arg.threads)
         tf.config.threading.set_intra_op_parallelism_threads(arg.threads)
 
+    # Hide GPUs on platforms ignoring CUDA_VISIBLE_DEVICES.
+    if not arg.gpu:
+        tf.config.set_visible_devices([], 'GPU')
+
     # Input data.
     mov = sf.load_volume(arg.moving)
     fix = sf.load_volume(arg.fixed)
