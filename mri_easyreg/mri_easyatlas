@@ -12,6 +12,7 @@ from scipy.ndimage import label as scipy_label
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
 import tensorflow as tf
+tf.config.set_visible_devices([], 'GPU')
 import keras
 import keras.backend as K
 import keras.layers as KL
