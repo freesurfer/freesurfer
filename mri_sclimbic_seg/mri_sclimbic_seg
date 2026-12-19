@@ -158,6 +158,10 @@ def main():
     if not args.debug:
         tf.compat.v1.logging.set_verbosity(tf.compat.v1.logging.ERROR)
 
+    # Hide GPUs on platforms ignoring CUDA_VISIBLE_DEVICES.
+    if os.environ['CUDA_VISIBLE_DEVICES'] == '-1':
+        tf.config.set_visible_devices([], 'GPU')
+
     # set number of threads
     print('Using %d thread(s)' % args.threads)
     tf.config.threading.set_inter_op_parallelism_threads(args.threads)
