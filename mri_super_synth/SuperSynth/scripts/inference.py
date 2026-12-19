@@ -33,6 +33,16 @@ def main():
     # Don't bother importing stuff if parser fails hehe
     import torch
     import numpy as np
+    # Without oneDNN (e.g. PyTorch on macOS arm64), CPU 3D convolutions unfold the whole
+    # input into a buffer of tens of GB: compute them in slabs instead (no-op elsewhere).
+    try:
+        from fspylegacy.cpu_conv3d import limit_cpu_conv3d_memory
+        limit_cpu_conv3d_memory()
+    except ImportError:
+        import sys as _sys, torch as _torch
+        if not _torch.backends.mkldnn.is_available():
+            print('Warning: fspylegacy.cpu_conv3d not found: without oneDNN (e.g. macOS arm64), '
+                  'CPU 3D convolutions may need tens of GB of memory', file=_sys.stderr)
     import nibabel as nib
     from SuperSynth.utils import MRIread, MRIwrite, torch_resize, align_volume_to_ref, get_largest_connected_component, get_label_lists_etc, gaussian_blur_3d
     from SuperSynth.frugal_models import frugal_models
