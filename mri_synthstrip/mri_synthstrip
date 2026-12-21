@@ -15,6 +15,40 @@ https://doi.org/10.1016/j.neuroimage.2022.119474
 Website: https://synthstrip.io
 '''
 
+def slab_conv(conv, x):
+    """Apply a 3D convolution one depth plane at a time.
+
+    Bounds the memory of PyTorch's 3D CPU convolution on Apple Silicon,
+    which unfolds the entire input into a temporary buffer.
+
+    Parameters
+    ----------
+    conv : torch.nn.Conv3d
+        Convolution with kernel size 3, stride 1, and zero padding 1.
+    x : (N, C, D, H, W) torch.Tensor
+        Input tensor.
+
+    Returns
+    -------
+    out : torch.Tensor
+        Output tensor, identical to conv(x).
+
+    """
+    import torch.nn.functional as F
+
+    # end planes with depth padding
+    out = x.new_empty(x.shape[0], conv.out_channels, *x.shape[2:])
+    out[:, :, 0] = conv(x[:, :, :2])[:, :, 0]
+    out[:, :, -1] = conv(x[:, :, -2:])[:, :, -1]
+
+    # inner planes without depth padding
+    for i in range(1, x.shape[2] - 1):
+        y = x[:, :, i - 1:i + 2]
+        out[:, :, i:i + 1] = F.conv3d(y, conv.weight, conv.bias, padding=(0, 1, 1))
+
+    return out
+
+
 def main():
     # parse command line
     p = argparse.ArgumentParser(description='Robust, universal skull-stripping for brain images of any type.')
@@ -238,7 +272,9 @@ def main():
                 raise ValueError(f'Unknown activation: {activation}')
 
         def forward(self, x):
-            out = self.conv(x)
+            # avoid memory-hungry 3D CPU convolution fallback on Apple Silicon
+            mac = sys.platform == 'darwin' and os.uname().machine == 'arm64'
+            out = slab_conv(self.conv, x) if x.is_cpu and mac else self.conv(x)
             if self.activation is not None:
                 out = self.activation(out)
             return out
