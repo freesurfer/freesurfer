@@ -755,9 +755,11 @@ def build_model(model_file_segmentation,
 
         if flip_indices is not None:
 
-            # segment flipped image
+            # segment flipped image after the first pass: with several inter-op threads, TensorFlow would otherwise
+            # run both passes at once and hold the memory of both
             seg = net.output
-            image_flipped = RandomFlip(flip_axis=0, prob=1)(input_image)
+            image_after_seg = KL.Lambda(lambda x: after(x[0], x[1]), name='after_first_pass')([input_image, seg])
+            image_flipped = RandomFlip(flip_axis=0, prob=1)(image_after_seg)
             last_tensor = net(image_flipped)
 
             # flip back and re-order channels
@@ -851,6 +853,12 @@ def build_model(model_file_segmentation,
         net.load_weights(model_file_qc, by_name=True)
 
     return net
+
+
+def after(tensor, dependency):
+    """tensor, computed only once dependency is."""
+    with tf.control_dependencies([dependency]):
+        return tf.identity(tensor)
 
 
 def postprocess(post_patch_seg, post_patch_parc, shape, pad_idx, crop_idx,
