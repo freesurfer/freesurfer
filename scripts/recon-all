@@ -1533,6 +1533,7 @@ if($DoMotionCor) then
     set ud = `UpdateNeeded $synthsr $rawavg`
     if($ud || $ForceUpdate) then
       set cmd = (mri_synthsr --threads $OMP_NUM_THREADS --i $rawavg --o $synthsr)
+      if(! $UseGPU) set cmd = ($cmd --cpu)
       echo "\n $cmd \n" |& tee -a $LF |& tee -a $CF
       if($RunIt) then
         $cmd |& tee -a $LF
