@@ -590,7 +590,7 @@ class PGlandsSegmenter:
                 else None
             print(f'Computing label stats (saving as {volstats}')
             vols, n_voxs = self._compute_label_volumes(seg, etiv)
-            self._write_stats_file(data=[vols, n_voxs],
+            self._write_stats_file(data=[n_voxs, vols],
                                    fname=volstats,
                                    colnames=['NVoxels','Volume_mm3'],
                                    fspecs=['{:>12.0f}', '{:>12.3f}'],
