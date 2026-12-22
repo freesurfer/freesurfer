@@ -12775,8 +12775,13 @@ VOL_GEOM __niiReadHeaderextension(znzFile fp, MRI *mri, const char *fname, int s
         printf("[DEBUG] __niiReadHeaderextension(): ecode %d, esize %d\n", ecode, esize);
 
       if (ecode != NIFTI_ECODE_FREESURFER) {
+        #if 0
+	/* commented out, it caused infinite loop when later ecode/esize read as 0/0
+	 * the bug was first introduced in commit https://github.com/freesurfer/freesurfer/commit/eed5f4a5f1c7159fd477ab4f5976c2468970e586
+         */
         // move file pointer to the end of current extension data
 	znzseek(fp, esize-8, SEEK_CUR); /* back up past any read */
+	#endif
 	continue;
       } else {
 	mri->ras_good_flag = 1;
