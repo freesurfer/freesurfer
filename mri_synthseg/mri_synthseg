@@ -914,14 +914,15 @@ def postprocess(post_patch_seg, post_patch_parc, shape, pad_idx, crop_idx,
     seg = align_volume_to_ref(seg, aff=np.eye(4), aff_ref=aff, n_dims=3, return_copy=False)
     posteriors = align_volume_to_ref(posteriors, np.eye(4), aff_ref=aff, n_dims=3, return_copy=False)
 
-    # compute volumes
-    volumes = np.sum(posteriors[..., 1:], axis=tuple(range(0, len(posteriors.shape) - 1)))
+    # compute volumes, in float64: float32 sums over the whole image lose part of the small posteriors
+    volumes = np.sum(posteriors[..., 1:], axis=tuple(range(0, len(posteriors.shape) - 1)), dtype='float64')
     total_volume_cortex_left = np.sum(volumes[np.where(labels_segmentation == 3)[0] - 1])
     total_volume_cortex_right = np.sum(volumes[np.where(labels_segmentation == 42)[0] - 1])
     if not v1:
         volumes = np.concatenate([np.array([np.sum(volumes)]), volumes])
     if post_patch_parc is not None:
-        volumes_parc = np.sum(post_patch_parc[..., 1:], axis=tuple(range(0, len(posteriors.shape) - 1)))
+        # only in the cortex: elsewhere, the parcels still have up to half of the posteriors (see the normalisation above)
+        volumes_parc = np.sum(post_patch_parc[mask, 1:], axis=0, dtype='float64')
         volumes_parc_left = volumes_parc[:int(len(volumes_parc) / 2)]
         volumes_parc_right = volumes_parc[int(len(volumes_parc) / 2):]
         volumes_parc_left = volumes_parc_left / np.sum(volumes_parc_left) * total_volume_cortex_left
